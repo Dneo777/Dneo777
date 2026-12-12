@@ -22,6 +22,7 @@ const TOKEN = process.env.IG_ACCESS_TOKEN;
 const GRAPH = process.env.IG_GRAPH_BASE || "https://graph.facebook.com/v24.0";
 const DRY_RUN = process.env.DRY_RUN === "1";
 const SKIP_GIT = process.env.SKIP_GIT === "1";
+const ONLY_STORY = process.env.IG_ONLY_STORY === "1";
 const MEDIA_DIR = path.join(__dirname, "media");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -165,15 +166,19 @@ async function publish(igId, params) {
       console.log(`Conta (ID): ${igId}`);
     }
 
-    const params = { image_url: feedUrl, caption: post.caption };
-    if (isAI && process.env.IG_AI_LABEL !== "0") params.is_ai_generated = "true";
-    const published = await publish(igId, params);
-    let link = "";
-    try {
-      const p = await api("GET", `/${published.id}`, { fields: "permalink" });
-      link = p.permalink || "";
-    } catch {}
-    console.log("Publicado no Instagram!", link || published.id);
+    if (!ONLY_STORY) {
+      const params = { image_url: feedUrl, caption: post.caption };
+      if (isAI && process.env.IG_AI_LABEL !== "0") params.is_ai_generated = "true";
+      const published = await publish(igId, params);
+      let link = "";
+      try {
+        const p = await api("GET", `/${published.id}`, { fields: "permalink" });
+        link = p.permalink || "";
+      } catch {}
+      console.log("Publicado no Instagram!", link || published.id);
+    } else {
+      console.log("IG_ONLY_STORY: não publico o post, só o story.");
+    }
 
     // Story: se falhar, o post já está publicado — avisa mas não repete o post.
     if (process.env.IG_STORY !== "0") {
@@ -181,6 +186,7 @@ async function publish(igId, params) {
         const st = await publish(igId, { image_url: storyUrl, media_type: "STORIES" });
         console.log("Story publicado!", st.id);
       } catch (e) {
+        if (ONLY_STORY) throw e;
         console.log(`::warning::Post publicado, mas o story falhou: ${e.message}`);
       }
     }

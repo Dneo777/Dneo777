@@ -5,6 +5,20 @@ on:
     # Segunda, quarta e sexta às 17:00 UTC
     - cron: "0 17 * * 1,3,5"
   workflow_dispatch:
+    inputs:
+      only_story:
+        description: "Publicar SÓ o story (sem o post)"
+        type: boolean
+        default: false
+      kind:
+        description: "Tipo de post (vazio = automático)"
+        type: choice
+        options: ["", simple, ia]
+        default: ""
+      number:
+        description: "Número do post, 1 a 30 (simples) ou 1 a 15 (IA). Vazio = automático"
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -36,4 +50,12 @@ jobs:
         env:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
-        run: node post.js
+          IG_ONLY_STORY: ${{ inputs.only_story && '1' || '0' }}
+          IN_KIND: ${{ inputs.kind }}
+          IN_NUMBER: ${{ inputs.number }}
+        run: |
+          if [ -n "$IN_NUMBER" ]; then
+            export POST_INDEX=$((IN_NUMBER - 1))
+            export POST_KIND="${IN_KIND:-simple}"
+          fi
+          node post.js

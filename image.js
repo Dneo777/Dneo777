@@ -1,5 +1,5 @@
 const sharp = require("sharp");
-const W = 1080, H = 1350, MX = 84;
+const W = 1080, MX = 84;
 const MAXW = W - MX * 2 - 20;
 const SIGNATURE = process.env.IG_SIGNATURE || "Dieison Souza";
 const BLACK = "'Fira Sans Black','Fira Sans',Arial,sans-serif";
@@ -46,16 +46,19 @@ function plain(text,size,maxW){
   if(cur)lines.push(cur);return lines;
 }
 
-async function generateImage(post, index=0){
+async function generateImage(post, index=0, opts={}){
+  const story=!!opts.story;
+  const H=story?1920:1350;
+  const TOP=story?170:0, BOT=story?170:0; // zonas de interface do Instagram nos stories
   const p=PALETTES[index%PALETTES.length];
   const tokens=tokenize(post.headline.toUpperCase().replace(/\*/g,"*"));
   const sSize=36, sLines=post.support?plain(post.support,sSize,MAXW).slice(0,3):[];
   const sH=sLines.length*sSize*1.4;
-  const avail=(H-190)-300-(sLines.length?64+sH+30:0);
+  const avail=(H-190-BOT)-(300+TOP)-(sLines.length?64+sH+30:0);
   const {size,lines}=fit(tokens,avail);
   const lh=size*1.02;
   const blockH=lines.length*lh+(sLines.length?64+sH:0);
-  let y=300+Math.max(0,(H-190-300-blockH)*0.35);
+  let y=300+TOP+Math.max(0,(H-190-BOT-300-TOP-blockH)*0.35);
 
   const head=lines.map(line=>{
     y+=lh;
@@ -79,14 +82,23 @@ async function generateImage(post, index=0){
   const svg=`<svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
   <rect width="${W}" height="${H}" fill="${p.bg}"/>
   ${shapes}
-  <rect x="${MX}" y="96" width="${tw}" height="60" rx="30" fill="${p.ink}"/>
-  <text x="${MX+32}" y="136" font-family="${BLACK}" font-size="26" letter-spacing="3" fill="${p.bg}">${esc(tag)}</text>
+  <rect x="${MX}" y="${96+TOP}" width="${tw}" height="60" rx="30" fill="${p.ink}"/>
+  <text x="${MX+32}" y="${136+TOP}" font-family="${BLACK}" font-size="26" letter-spacing="3" fill="${p.bg}">${esc(tag)}</text>
   ${head}
   ${bar}
   ${sup}
-  <text x="${MX}" y="${H-80}" font-family="${BLACK}" font-size="34" fill="${p.ink}">${esc(SIGNATURE.toUpperCase())}</text>
-  <text x="${W-MX-60}" y="${H-80}" font-family="${BLACK}" font-size="52" fill="${p.hi}">→</text>
+  <text x="${MX}" y="${H-80-BOT}" font-family="${BLACK}" font-size="34" fill="${p.ink}">${esc(SIGNATURE.toUpperCase())}</text>
+  <text x="${W-MX-60}" y="${H-80-BOT}" font-family="${BLACK}" font-size="52" fill="${p.hi}">→</text>
   </svg>`;
   return sharp(Buffer.from(svg)).jpeg({quality:93,mozjpeg:true}).toBuffer();
 }
-module.exports={generateImage};
+
+// Story 9:16 a partir de uma imagem pronta (ex.: 4:5 gerada por IA): centrada sobre fundo escuro com desfoque.
+async function storyFromImage(buf){
+  const SW=1080, SH=1920;
+  const bg=await sharp(buf).resize(SW,SH,{fit:"cover"}).blur(40).modulate({brightness:0.45}).toBuffer();
+  const fg=await sharp(buf).resize(SW,null,{fit:"inside"}).toBuffer();
+  const meta=await sharp(fg).metadata();
+  return sharp(bg).composite([{input:fg,top:Math.round((SH-meta.height)/2),left:0}]).jpeg({quality:92,mozjpeg:true}).toBuffer();
+}
+module.exports={generateImage,storyFromImage};

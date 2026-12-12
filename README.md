@@ -18,3 +18,9 @@ Tema: pessoas e comportamentos em ambiente profissional. Sem custos de API.
 ## Como testar
 Actions > "Publicar no Instagram" > Run workflow.
 O repositório tem de ser **público** (o Instagram vai buscar a imagem a raw.githubusercontent.com).
+
+## Stories e imagens IA (atualização)
+
+- Cada post publica também um **story 9:16** (sem legenda; a API não permite stickers nem links). Desliga com `IG_STORY=0`.
+- Rotação: **Seg e Qua** = posts simples (`posts.js`, 30). **Sex** = post com imagem IA (`posts-ia.js`, 15), usando `images/ia-NN.jpg` (4:5, JPEG). Se a imagem ainda não existir, a sexta usa um post simples.
+- As imagens IA levam a etiqueta "gerado por IA" (`IG_AI_LABEL=0` desliga).

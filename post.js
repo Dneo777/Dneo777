@@ -13,7 +13,8 @@ const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
 const posts = require("./posts.js");
-const { generateImage } = require("./image.js");
+const postsIA = require("./posts-ia.js");
+const { generateImage, storyFromImage } = require("./image.js");
 
 const TOKEN = process.env.IG_ACCESS_TOKEN;
 // Login unificado (recomendado pela Meta): graph.facebook.com + ID da conta (IG_USER_ID).
@@ -25,39 +26,49 @@ const MEDIA_DIR = path.join(__dirname, "media");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function pickIndex(now = new Date()) {
+// Seg e Qua: posts simples (2 por semana). Sex: post com imagem IA (1 por semana).
+// 30 simples + 15 IA = 15 semanas por ciclo. POST_KIND=ia|simple e POST_INDEX forçam a escolha (testes/manual).
+function pick(now = new Date()) {
+  const hasAI = (i) => fs.existsSync(path.join(__dirname, "images", `ia-${String(i + 1).padStart(2, "0")}.jpg`));
   if (process.env.POST_INDEX !== undefined && process.env.POST_INDEX !== "") {
-    return Number(process.env.POST_INDEX) % posts.length;
+    const kind = process.env.POST_KIND === "ia" ? "ia" : "simple";
+    const n = kind === "ia" ? postsIA.length : posts.length;
+    return { kind, index: Number(process.env.POST_INDEX) % n };
   }
   const dow = now.getUTCDay(); // 1=seg, 3=qua, 5=sex
-  const slot = { 1: 0, 3: 1, 5: 2 }[dow];
-  if (slot === undefined) {
-    const start = Date.UTC(now.getUTCFullYear(), 0, 0);
-    const doy = Math.floor((now.getTime() - start) / 86400000);
-    return doy % posts.length;
-  }
   const epoch = Date.UTC(2026, 0, 5); // segunda-feira
   const weeks = Math.max(0, Math.floor((now.getTime() - epoch) / (7 * 86400000)));
-  return (weeks * 3 + slot) % posts.length;
+  if (dow === 5) {
+    const i = weeks % postsIA.length;
+    if (hasAI(i)) return { kind: "ia", index: i };
+    return { kind: "simple", index: (weeks * 2 + 15) % posts.length }; // sem imagem IA pronta: usa um simples
+  }
+  const slot = dow === 3 ? 1 : 0;
+  if (dow !== 1 && dow !== 3) {
+    const start = Date.UTC(now.getUTCFullYear(), 0, 0);
+    return { kind: "simple", index: Math.floor((now.getTime() - start) / 86400000) % posts.length };
+  }
+  return { kind: "simple", index: (weeks * 2 + slot) % posts.length };
 }
 
 function git(...args) {
   return execFileSync("git", args, { encoding: "utf8" }).trim();
 }
 
-function commitAndGetUrl(fileName) {
-  if (process.env.IMAGE_URL_OVERRIDE) return process.env.IMAGE_URL_OVERRIDE;
+// Faz commit dos ficheiros e devolve os URLs públicos (por SHA) na mesma ordem.
+function commitAndGetUrls(fileNames) {
+  if (process.env.IMAGE_URL_OVERRIDE) return fileNames.map(() => process.env.IMAGE_URL_OVERRIDE);
   if (SKIP_GIT) throw new Error("SKIP_GIT sem IMAGE_URL_OVERRIDE");
   const repo = process.env.GITHUB_REPOSITORY;
   if (!repo) throw new Error("GITHUB_REPOSITORY em falta (corre isto no GitHub Actions).");
 
   git("config", "user.name", "github-actions[bot]");
   git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com");
-  git("add", `media/${fileName}`);
-  git("commit", "-m", `media: ${fileName}`);
+  for (const f of fileNames) git("add", `media/${f}`);
+  git("commit", "-m", `media: ${fileNames.join(", ")}`);
   git("push");
   const sha = git("rev-parse", "HEAD");
-  return `https://raw.githubusercontent.com/${repo}/${sha}/media/${fileName}`;
+  return fileNames.map((f) => `https://raw.githubusercontent.com/${repo}/${sha}/media/${f}`);
 }
 
 async function waitForUrl(url) {
@@ -95,23 +106,44 @@ async function api(method, endpoint, params = {}) {
   return data;
 }
 
+async function publish(igId, params) {
+  const container = await api("POST", `/${igId}/media`, params);
+  let status = "IN_PROGRESS";
+  for (let i = 0; i < 20 && status !== "FINISHED"; i++) {
+    const s = await api("GET", `/${container.id}`, { fields: "status_code" });
+    status = s.status_code;
+    if (status === "ERROR" || status === "EXPIRED") throw new Error(`Contentor em estado ${status}.`);
+    if (status !== "FINISHED") await sleep(3000);
+  }
+  if (status !== "FINISHED") throw new Error("O Instagram não terminou de processar a imagem a tempo.");
+  return api("POST", `/${igId}/media_publish`, { creation_id: container.id });
+}
+
 (async () => {
   try {
-    const index = pickIndex();
-    const post = posts[index];
-    console.log(`Post #${index}: ${post.headline}`);
+    const { kind, index } = pick();
+    const isAI = kind === "ia";
+    const post = isAI ? postsIA[index] : posts[index];
+    console.log(`Post ${kind} #${index}: ${isAI ? post.wall : post.headline}`);
 
-    // Se existir uma imagem pré-feita (images/NN.jpg), usa-a; senão gera a tipográfica.
-    const nn = String(index + 1).padStart(2, "0");
-    const premade = path.join(__dirname, "images", `${nn}.jpg`);
-    const usePremade = fs.existsSync(premade);
-    const jpeg = usePremade ? fs.readFileSync(premade) : await generateImage(post, index);
-    console.log(usePremade ? `Imagem pré-feita: images/${nn}.jpg` : "Imagem tipográfica gerada por código.");
+    let feed, story;
+    if (isAI) {
+      const file = path.join(__dirname, "images", `ia-${String(index + 1).padStart(2, "0")}.jpg`);
+      feed = fs.readFileSync(file);
+      story = await storyFromImage(feed);
+      console.log(`Imagem IA: ${path.basename(file)}`);
+    } else {
+      feed = await generateImage(post, index);
+      story = await generateImage(post, index, { story: true });
+      console.log("Imagens tipográficas geradas por código (feed 4:5 + story 9:16).");
+    }
     const stamp = new Date().toISOString().slice(0, 10);
-    const fileName = `${stamp}-${String(index).padStart(2, "0")}-${Date.now() % 100000}.jpg`;
+    const base = `${stamp}-${kind}${String(index).padStart(2, "0")}-${Date.now() % 100000}`;
+    const feedName = `${base}.jpg`, storyName = `${base}-story.jpg`;
     fs.mkdirSync(MEDIA_DIR, { recursive: true });
-    fs.writeFileSync(path.join(MEDIA_DIR, fileName), jpeg);
-    console.log(`Imagem gerada (${(jpeg.length / 1024).toFixed(0)} KB): media/${fileName}`);
+    fs.writeFileSync(path.join(MEDIA_DIR, feedName), feed);
+    fs.writeFileSync(path.join(MEDIA_DIR, storyName), story);
+    console.log(`Imagens: media/${feedName} (${(feed.length / 1024).toFixed(0)} KB), media/${storyName} (${(story.length / 1024).toFixed(0)} KB)`);
 
     if (DRY_RUN) {
       console.log("DRY_RUN: não publico.\nLegenda:\n" + post.caption);
@@ -119,9 +151,10 @@ async function api(method, endpoint, params = {}) {
     }
     if (!TOKEN) throw new Error("Falta IG_ACCESS_TOKEN.");
 
-    const imageUrl = commitAndGetUrl(fileName);
-    console.log("URL da imagem:", imageUrl);
-    await waitForUrl(imageUrl);
+    const [feedUrl, storyUrl] = commitAndGetUrls([feedName, storyName]);
+    console.log("URL feed:", feedUrl, "\nURL story:", storyUrl);
+    await waitForUrl(feedUrl);
+    await waitForUrl(storyUrl);
 
     let igId = process.env.IG_USER_ID;
     if (!igId) {
@@ -132,27 +165,25 @@ async function api(method, endpoint, params = {}) {
       console.log(`Conta (ID): ${igId}`);
     }
 
-    const params = { image_url: imageUrl, caption: post.caption };
-    // Marca como gerada por IA quando a imagem vem de um gerador (images/NN.jpg).
-    if (usePremade && process.env.IG_AI_LABEL !== "0") params.is_ai_generated = "true";
-    const container = await api("POST", `/${igId}/media`, params);
-
-    let status = "IN_PROGRESS";
-    for (let i = 0; i < 20 && status !== "FINISHED"; i++) {
-      const s = await api("GET", `/${container.id}`, { fields: "status_code" });
-      status = s.status_code;
-      if (status === "ERROR" || status === "EXPIRED") throw new Error(`Contentor em estado ${status}.`);
-      if (status !== "FINISHED") await sleep(3000);
-    }
-    if (status !== "FINISHED") throw new Error("O Instagram não terminou de processar a imagem a tempo.");
-
-    const published = await api("POST", `/${igId}/media_publish`, { creation_id: container.id });
+    const params = { image_url: feedUrl, caption: post.caption };
+    if (isAI && process.env.IG_AI_LABEL !== "0") params.is_ai_generated = "true";
+    const published = await publish(igId, params);
     let link = "";
     try {
       const p = await api("GET", `/${published.id}`, { fields: "permalink" });
       link = p.permalink || "";
     } catch {}
     console.log("Publicado no Instagram!", link || published.id);
+
+    // Story: se falhar, o post já está publicado — avisa mas não repete o post.
+    if (process.env.IG_STORY !== "0") {
+      try {
+        const st = await publish(igId, { image_url: storyUrl, media_type: "STORIES" });
+        console.log("Story publicado!", st.id);
+      } catch (e) {
+        console.log(`::warning::Post publicado, mas o story falhou: ${e.message}`);
+      }
+    }
   } catch (err) {
     console.error("Falhou:", err.message);
     process.exit(1);

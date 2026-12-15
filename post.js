@@ -37,7 +37,7 @@ function pick(now = new Date()) {
     return { kind, index: Number(process.env.POST_INDEX) % n };
   }
   const dow = now.getUTCDay(); // 1=seg, 3=qua, 5=sex
-  const epoch = Date.UTC(2026, 0, 5); // segunda-feira
+  const epoch = Date.UTC(2026, 11, 14); // segunda-feira em que a rotação começa (semana 1)
   const weeks = Math.max(0, Math.floor((now.getTime() - epoch) / (7 * 86400000)));
   if (dow === 5) {
     const i = weeks % postsIA.length;
@@ -122,6 +122,13 @@ async function publish(igId, params) {
 
 (async () => {
   try {
+    // Rede de segurança: no agendamento, se já saiu um post hoje (a 1.ª tentativa funcionou), não repete.
+    const today = new Date().toISOString().slice(0, 10);
+    if (process.env.GITHUB_EVENT_NAME === "schedule" && fs.existsSync(MEDIA_DIR) &&
+        fs.readdirSync(MEDIA_DIR).some((f) => f.startsWith(today + "-") && !f.endsWith("-story.jpg"))) {
+      console.log(`Já existe um post de hoje (${today}). Nada a fazer.`);
+      return;
+    }
     const { kind, index } = pick();
     const isAI = kind === "ia";
     const post = isAI ? postsIA[index] : posts[index];

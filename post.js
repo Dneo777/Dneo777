@@ -124,6 +124,12 @@ async function publish(igId, params) {
   try {
     // Rede de segurança: no agendamento, se já saiu um post hoje (a 1.ª tentativa funcionou), não repete.
     const today = new Date().toISOString().slice(0, 10);
+    // Datas em que o agendamento automático não publica (ex.: Natal). Execuções manuais não são afetadas.
+    const SKIP_DATES = (process.env.SKIP_DATES || "2026-12-25").split(",");
+    if (process.env.GITHUB_EVENT_NAME === "schedule" && SKIP_DATES.includes(today)) {
+      console.log(`Hoje (${today}) está na lista de datas a saltar. Nada a fazer.`);
+      return;
+    }
     if (process.env.GITHUB_EVENT_NAME === "schedule" && fs.existsSync(MEDIA_DIR) &&
         fs.readdirSync(MEDIA_DIR).some((f) => f.startsWith(today + "-") && !f.endsWith("-story.jpg"))) {
       console.log(`Já existe um post de hoje (${today}). Nada a fazer.`);

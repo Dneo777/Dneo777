@@ -52,6 +52,16 @@ function pick(now = new Date()) {
   return { kind: "simple", index: (weeks * 2 + slot) % posts.length };
 }
 
+// Execuções agendadas chegam muitas vezes horas (ou um dia) depois do previsto. Se uma execução agendada cair
+// num dia sem publicação (ter, qui, sáb, dom), pertence ao dia anterior: usa a data e o post desse dia.
+function effectiveNow() {
+  const now = new Date();
+  if (process.env.GITHUB_EVENT_NAME !== "schedule") return now;
+  const dow = now.getUTCDay();
+  if (dow === 1 || dow === 3 || dow === 5) return now;
+  return new Date(now.getTime() - 86400000);
+}
+
 function git(...args) {
   return execFileSync("git", args, { encoding: "utf8" }).trim();
 }
@@ -123,7 +133,12 @@ async function publish(igId, params) {
 (async () => {
   try {
     // Rede de segurança: no agendamento, se já saiu um post hoje (a 1.ª tentativa funcionou), não repete.
-    const today = new Date().toISOString().slice(0, 10);
+    const eff = effectiveNow();
+    const today = eff.toISOString().slice(0, 10);
+    if (process.env.GITHUB_EVENT_NAME === "schedule" && ![1, 3, 5].includes(eff.getUTCDay())) {
+      console.log(`Execução agendada fora dos dias de publicação (${today}). Nada a fazer.`);
+      return;
+    }
     // Datas em que o agendamento automático não publica (ex.: Natal). Execuções manuais não são afetadas.
     const SKIP_DATES = (process.env.SKIP_DATES || "2026-12-25").split(",");
     if (process.env.GITHUB_EVENT_NAME === "schedule" && SKIP_DATES.includes(today)) {
@@ -135,7 +150,7 @@ async function publish(igId, params) {
       console.log(`Já existe um post de hoje (${today}). Nada a fazer.`);
       return;
     }
-    const { kind, index } = pick();
+    const { kind, index } = pick(eff);
     const isAI = kind === "ia";
     const post = isAI ? postsIA[index] : posts[index];
     console.log(`Post ${kind} #${index}: ${isAI ? post.wall : post.headline}`);
@@ -151,7 +166,7 @@ async function publish(igId, params) {
       story = await generateImage(post, index, { story: true });
       console.log("Imagens tipográficas geradas por código (feed 4:5 + story 9:16).");
     }
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = today;
     const base = `${stamp}-${kind}${String(index).padStart(2, "0")}-${Date.now() % 100000}`;
     const feedName = `${base}.jpg`, storyName = `${base}-story.jpg`;
     fs.mkdirSync(MEDIA_DIR, { recursive: true });

@@ -140,7 +140,7 @@ async function publish(igId, params) {
       return;
     }
     // Datas em que o agendamento automático não publica (ex.: Natal). Execuções manuais não são afetadas.
-    const SKIP_DATES = (process.env.SKIP_DATES || "2026-12-25").split(",");
+    const SKIP_DATES = (process.env.SKIP_DATES || "2026-12-25,2027-01-01").split(",");
     if (process.env.GITHUB_EVENT_NAME === "schedule" && SKIP_DATES.includes(today)) {
       console.log(`Hoje (${today}) está na lista de datas a saltar. Nada a fazer.`);
       return;
